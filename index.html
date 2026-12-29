@@ -15,7 +15,7 @@
 <style>
 :root {
   --primary: #5B3A1E; --primary-light: #F1E3C9; --bg: #F6EFE3; --card: #FFFDF8;
-  --text: #2B1D12; --muted: #85725F; --green: #2E7D32; --red: #C0392B; --sat: #EFE4D2;
+  --text: #2B1D12; --muted: #85725F; --green: #2E7D32; --red: #C0392B; --sat: #EFE4D2; --paid: #DDEBD3; --amber: #B26A00;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
@@ -39,14 +39,19 @@ main { padding: 0 0 calc(env(safe-area-inset-bottom) + 24px); max-width: 640px; 
 .cell { height: 64px; border-radius: 10px; background: var(--card); display: flex; flex-direction: column;
   align-items: center; justify-content: center; line-height: 1.15; }
 .cell.sat { background: var(--sat); }
+.cell.paid { background: var(--paid); }
 .cell.today { box-shadow: inset 0 0 0 2px var(--primary); }
 .cell.sel { background: var(--primary); color: #fff; }
 .cell .g { font-weight: 700; font-size: 17px; }
 .cell .h { font-size: 12px; color: var(--muted); }
 .cell .m { font-size: 11px; font-weight: 700; color: var(--green); direction: ltr; min-height: 13px; }
+.cell .m.part { color: var(--amber); }
 .cell .m.run { color: var(--red); }
 .cell.sel .h, .cell.sel .m { color: #fff; }
-.total { text-align: center; font-weight: 700; margin-top: 10px; }
+.total { text-align: center; font-weight: 700; margin-top: 10px; white-space: pre-line; }
+.daypaid { font-size: 15px; font-weight: 700; margin-bottom: 6px; background: none; padding: 0; color: var(--green); }
+.daypaid.no { color: var(--muted); }
+.daypaid.part { color: var(--amber); }
 .d1 { font-size: 18px; font-weight: 700; }
 .d2 { font-size: 16px; color: var(--primary); }
 .timer { font-size: 52px; font-weight: 300; text-align: center; direction: ltr; margin: 10px 0 8px;
@@ -78,7 +83,8 @@ main { padding: 0 0 calc(env(safe-area-inset-bottom) + 24px); max-width: 640px; 
 .dlg .btns { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 .dlg .btns button { flex: 1; padding: 12px; border-radius: 12px; font-weight: 700; background: var(--primary-light); color: var(--primary); }
 .dlg .btns button.main { background: var(--primary); color: #fff; }
-.dlg .info { margin-top: 10px; font-weight: 700; }
+.dlg .info { margin-top: 10px; font-weight: 700; white-space: pre-line; }
+.dlg .note { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .dlg .menu button { display: block; width: 100%; text-align: right; padding: 14px 6px; background: none;
   border-bottom: 1px solid #EFE4D2; font-size: 17px; color: var(--text); }
 .toast { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 24px); left: 50%; transform: translateX(-50%);
@@ -118,6 +124,7 @@ main { padding: 0 0 calc(env(safe-area-inset-bottom) + 24px); max-width: 640px; 
     <div class="wk"><div>א׳</div><div>ב׳</div><div>ג׳</div><div>ד׳</div><div>ה׳</div><div>ו׳</div><div>ש׳</div></div>
     <div id="grid"></div>
     <div class="total" id="mTotal"></div>
+    <button class="outline" id="payBtn">$ סימון תשלום – מתאריך עד תאריך</button>
   </section>
   <section class="card">
     <div class="d1" id="d1"></div>
@@ -126,6 +133,7 @@ main { padding: 0 0 calc(env(safe-area-inset-bottom) + 24px); max-width: 640px; 
     <button class="big" id="startStop">▶ התחל</button>
     <div class="else" id="elseText" hidden></div>
     <div class="daytot" id="dayTot"></div>
+    <button class="daypaid" id="dayPaid"></button>
     <div id="list"></div>
     <button class="outline" id="addBtn">+ הוספת זמן ידנית</button>
   </section>
@@ -251,8 +259,10 @@ function renderCalendar() {
   const k1 = key(viewY, viewM, 1), kN = lastDay(viewY, viewM);
   const tot = {};
   for (const s of inRange(k1, kN)) tot[s.day] = (tot[s.day] || 0) + s.dur;
+  const month = rows(k1, kN, false), paid = {};
+  for (const r of month) if (r.paidCount) paid[r.k] = isPaid(r) ? 'paid' : 'part';
   const monthMin = Object.values(tot).reduce((a, ms) => a + minutes(ms), 0);
-  $('mTotal').textContent = monthMin > 0 ? `סה״כ בחודש: ${hm(monthMin)} שעות (${monthMin} דקות)` : 'אין עדיין זמן רשום בחודש הזה';
+  $('mTotal').textContent = monthMin > 0 ? `סה״כ בחודש: ${hm(monthMin)} שעות (${monthMin} דקות)` + (anyPaid(month) ? '\n' + paidLine(month) : '') : 'אין עדיין זמן רשום בחודש הזה';
   const offset = new Date(viewY, viewM - 1, 1).getDay();
   const days = kN % 100, cells = Math.ceil((offset + days) / 7) * 7, tk = today();
   let html = '';
@@ -262,9 +272,9 @@ function renderCalendar() {
     if (d < 1 || d > days) html += '<div></div>';
     else {
       const k = key(viewY, viewM, d), min = tot[k] ? minutes(tot[k]) : 0, run = store.run && store.run.day === k;
-      const cls = ['cell', i % 7 === 6 ? 'sat' : '', k === tk ? 'today' : '', k === sel ? 'sel' : ''].join(' ');
+      const cls = ['cell', i % 7 === 6 ? 'sat' : '', paid[k] === 'paid' ? 'paid' : '', k === tk ? 'today' : '', k === sel ? 'sel' : ''].join(' ');
       html += `<div class="${cls}" data-k="${k}"><div class="g">${d}</div><div class="h">${hebDay(k)}</div>` +
-        `<div class="m ${run ? 'run' : ''}">${run ? '● ' : ''}${min > 0 ? hm(min) : ''}</div></div>`;
+        `<div class="m ${run ? 'run' : paid[k] === 'part' ? 'part' : ''}">${run ? '● ' : ''}${min > 0 ? hm(min) : ''}${paid[k] ? ' $' : ''}</div></div>`;
     }
     if (i % 7 === 6) html += '</div>';
   }
@@ -280,8 +290,12 @@ function renderDay() {
     sum += s.dur;
     const c = clash.has(s.id);
     html += `<div class="sess ${c ? 'clash' : ''}"><div class="w">${esc(range(s))}${c ? '  ⚠ חופף' : ''}</div>` +
-      `<div class="dur">${hm(minutes(s.dur))} שעות</div><button class="x" data-del="${s.id}" aria-label="מחיקה">✕</button></div>`;
+      `<div class="dur">${hm(minutes(s.dur))} שעות${s.paid ? ' $' : ''}</div><button class="x" data-del="${s.id}" aria-label="מחיקה">✕</button></div>`;
   }
+  const np = list.filter(s => s.paid).length, dp = $('dayPaid');
+  dp.hidden = !list.length;
+  dp.textContent = !np ? 'עדיין לא שולם' : np === list.length ? '$ שולם' : '$ שולם חלקית – יש שעות שעוד לא שולמו';
+  dp.className = 'daypaid ' + (!np ? 'no' : np === list.length ? '' : 'part');
   if (!list.length) html = '<div class="empty">אין רישומים ביום הזה</div>';
   $('list').innerHTML = html;
   const min = minutes(sum);
@@ -377,6 +391,53 @@ $('addBtn').onclick = () => {
   });
 };
 
+// ------------------------------------------------------------------ payments: a "paid" flag on every entry
+const isPaid = r => r.count > 0 && r.paidCount === r.count;
+const anyPaid = l => l.some(r => r.paidCount > 0);
+const paidText = r => !r.paidCount ? '' : isPaid(r) ? '$' : '$ חלקי';
+const sumMin = l => l.reduce((a, r) => a + r.min, 0);
+const paidMin = l => l.reduce((a, r) => a + r.paidMin, 0);
+const paidLine = l => `$ שולם: ${hm(paidMin(l))}  ·  נשאר: ${hm(sumMin(l) - paidMin(l))}`;
+function rangeSummary(from, to) {
+  const l = rows(from, to, false);
+  return `סה״כ בטווח: ${hm(sumMin(l))} שעות ב-${l.length} ימים, ${l.reduce((a, r) => a + r.count, 0)} פעמים` +
+    (anyPaid(l) ? '\n' + paidLine(l) : '');
+}
+function markPaid(from, to, on) {
+  const l = inRange(from, to).filter(s => !!s.paid !== on);
+  for (const s of l) if (on) s.paid = true; else delete s.paid;
+  save();
+  renderAll();
+  toast(!l.length ? 'אין מה לשנות בתאריכים האלה'
+    : `${on ? '$ סומן כשולם' : 'הסימון בוטל'}: ${gregShort(from)}${from === to ? '' : ' – ' + gregShort(to)}`);
+}
+function payDialog(from, to) {
+  dialog(`<h2>$ סימון תשלום</h2>
+    <label>מתאריך<input type="date" id="pf" value="${toISO(from)}"></label>
+    <label>עד תאריך<input type="date" id="pt" value="${toISO(to)}"></label>
+    <div class="info" id="pi"></div>
+    <div class="note">הסימון נשמר רק בטלפון שלך. שעות שתוסיף אחר כך לא ייחשבו כשולמו עד שתסמן אותן.</div>
+    <div class="btns"><button class="main" id="pok">סמן ששולם</button><button id="poff">בטל סימון</button><button id="pno">סגור</button></div>`, (d, close) => {
+    const get = () => {
+      const a = d.querySelector('#pf').value, b = d.querySelector('#pt').value;
+      return a && b ? [fromISO(a), fromISO(b)].sort((x, y) => x - y) : null;
+    };
+    const upd = () => { const g = get(); d.querySelector('#pi').textContent = g ? rangeSummary(...g) : ''; };
+    d.querySelectorAll('input').forEach(i => i.addEventListener('input', upd));
+    upd();
+    const go = on => () => { const g = get(); if (g) { close(); markPaid(g[0], g[1], on); } };
+    d.querySelector('#pok').onclick = go(true);
+    d.querySelector('#poff').onclick = go(false);
+    d.querySelector('#pno').onclick = close;
+  });
+}
+$('payBtn').onclick = () => {
+  const t = today(), open = store.sessions.filter(s => !s.paid).map(s => s.day);
+  const first = open.length ? Math.min(...open) : Math.floor(t / 100) * 100 + 1;
+  payDialog(first, Math.max(first, t));
+};
+$('dayPaid').onclick = () => payDialog(sel, sel);
+
 // ------------------------------------------------------------------ report rows
 function rows(from, to, includeEmpty) {
   const all = inRange(from, to), clash = overlaps(store.sessions), out = [];
@@ -384,7 +445,8 @@ function rows(from, to, includeEmpty) {
     const l = all.filter(s => s.day === k).sort((a, b) => (a.start === 0) - (b.start === 0) || a.start - b.start);
     if (!l.length && !includeEmpty) continue;
     const ms = l.reduce((a, s) => a + s.dur, 0);
-    out.push({k, min: minutes(ms), count: l.length, clash: l.some(s => clash.has(s.id)),
+    const pd = l.filter(s => s.paid), all1 = l.length && pd.length === l.length;
+    out.push({k, min: minutes(ms), paidCount: pd.length, paidMin: minutes(all1 ? ms : pd.reduce((a, s) => a + s.dur, 0)), count: l.length, clash: l.some(s => clash.has(s.id)),
       ranges: l.map(s => range(s) + (clash.has(s.id) ? ' ⚠' : ''))});
   }
   return out;
@@ -394,14 +456,14 @@ const HEAD = ['תאריך לועזי', 'תאריך עברי', 'יום', 'פעמ�
 
 // PDF = the phone's print / "save as PDF"
 function printReport(from, to, list) {
-  const t = list.reduce((a, r) => a + r.min, 0), n = list.reduce((a, r) => a + r.count, 0);
+  const t = list.reduce((a, r) => a + r.min, 0), n = list.reduce((a, r) => a + r.count, 0), pay = anyPaid(list);
   let h = `<h1>דו״ח שעות</h1><div class="sub">${gregShort(from)} – ${gregShort(to)} · ${hebFull(from)} – ${hebFull(to)}</div>
-    <div class="sub">סה״כ: ${hm(t)} שעות (${t} דקות) · ${n} פעמים</div><table><tr>${HEAD.map(x => `<th>${x}</th>`).join('')}</tr>`;
+    <div class="sub">סה״כ: ${hm(t)} שעות (${t} דקות) · ${n} פעמים</div>${pay ? `<div class="sub">${paidLine(list)}</div>` : ''}<table><tr>${HEAD.concat(pay ? ['שולם'] : []).map(x => `<th>${x}</th>`).join('')}</tr>`;
   for (const r of list) {
     h += `<tr><td>${gregShort(r.k)}</td><td>${hebFull(r.k)}</td><td>${weekday(r.k)}</td><td>${r.count || ''}</td>` +
-      `<td class="r">${esc(r.ranges.join('\n'))}</td><td>${r.min}</td><td>${hm(r.min)}</td><td>${dec(r.min)}</td></tr>`;
+      `<td class="r">${esc(r.ranges.join('\n'))}</td><td>${r.min}</td><td>${hm(r.min)}</td><td>${dec(r.min)}</td>${pay ? `<td>${paidText(r)}</td>` : ''}</tr>`;
   }
-  h += `<tr class="tot"><td>סה״כ</td><td></td><td></td><td>${n}</td><td></td><td>${t}</td><td>${hm(t)}</td><td>${dec(t)}</td></tr></table>`;
+  h += `<tr class="tot"><td>סה״כ</td><td></td><td></td><td>${n}</td><td></td><td>${t}</td><td>${hm(t)}</td><td>${dec(t)}</td>${pay ? '<td></td>' : ''}</tr></table>`;
   if (list.some(r => r.clash)) h += '<div class="warn">⚠ = שעות שחופפות לרישום אחר באותו זמן</div>';
   $('report').innerHTML = h;
   setTimeout(() => window.print(), 50);
@@ -437,21 +499,27 @@ function xlsx(list) {
   const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const str = (r, s, st) => `<c r="${r}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t>${esc(s)}</t></is></c>`;
   const num = (r, v, st) => `<c r="${r}"${st ? ` s="${st}"` : ''}><v>${v}</v></c>`;
-  const L = 'ABCDEFGH';
+  const L = 'ABCDEFGHI', pay = anyPaid(list);
   let sh = `${X}<worksheet xmlns="${NS}"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
-    '<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="19" customWidth="1"/><col min="3" max="3" width="9" customWidth="1"/><col min="4" max="4" width="8" customWidth="1"/><col min="5" max="5" width="19" customWidth="1"/><col min="6" max="8" width="12" customWidth="1"/></cols><sheetData>';
-  sh += '<row r="1">' + HEAD.map((h, i) => str(L[i] + 1, h, 1)).join('') + '</row>';
+    '<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="19" customWidth="1"/><col min="3" max="3" width="9" customWidth="1"/><col min="4" max="4" width="8" customWidth="1"/><col min="5" max="5" width="19" customWidth="1"/><col min="6" max="9" width="12" customWidth="1"/></cols><sheetData>';
+  sh += '<row r="1">' + HEAD.concat(pay ? ['שולם'] : []).map((h, i) => str(L[i] + 1, h, 1)).join('') + '</row>';
   let r = 2;
   for (const x of list) {
     const lines = Math.max(1, x.ranges.length);
     sh += `<row r="${r}"${lines > 1 ? ` ht="${lines * 15}" customHeight="1"` : ''}>` + str('A' + r, gregShort(x.k)) + str('B' + r, hebFull(x.k)) +
       str('C' + r, weekday(x.k)) + num('D' + r, x.count) + str('E' + r, x.ranges.join('\n'), 7) + num('F' + r, x.min) +
-      num('G' + r, x.min / 1440, 2) + num('H' + r, dec(x.min), 3) + '</row>';
+      num('G' + r, x.min / 1440, 2) + num('H' + r, dec(x.min), 3) + (pay ? str('I' + r, paidText(x)) : '') + '</row>';
     r++;
   }
   const last = r - 1, t = list.reduce((a, x) => a + x.min, 0), n = list.reduce((a, x) => a + x.count, 0);
   const sum = (c, v, st) => last >= 2 ? `<c r="${c}${r}" s="${st}"><f>SUM(${c}2:${c}${last})</f><v>${v}</v></c>` : num(c + r, 0, st);
-  sh += `<row r="${r}">` + str('A' + r, 'סה״כ', 1) + sum('D', n, 6) + sum('F', t, 6) + sum('G', t / 1440, 4) + sum('H', dec(t), 5) + '</row></sheetData></worksheet>';
+  sh += `<row r="${r}">` + str('A' + r, 'סה״כ', 1) + sum('D', n, 6) + sum('F', t, 6) + sum('G', t / 1440, 4) + sum('H', dec(t), 5) + '</row>';
+  if (pay) {
+    const p = paidMin(list), f = (c, r, x, v, st) => `<c r="${c}${r}" s="${st}"><f>${x}</f><v>${v}</v></c>`;
+    const line = (r, label, cell, m) => `<row r="${r}">` + str('A' + r, label, 1) + cell + f('G', r, `F${r}/1440`, m / 1440, 4) + f('H', r, `F${r}/60`, dec(m), 5) + '</row>';
+    sh += line(r + 1, 'שולם ($)', num('F' + (r + 1), p, 6), p) + line(r + 2, 'נשאר לתשלום', f('F', r + 2, `F${r}-F${r + 1}`, t - p, 6), t - p);
+  }
+  sh += '</sheetData></worksheet>';
   const A = '<alignment vertical="center"/></xf>', XF = '<xf fillId="0" borderId="0" xfId="0" applyAlignment="1" applyNumberFormat="1" applyFont="1" ';
   const styles = `${X}<styleSheet xmlns="${NS}"><numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>` +
     '<fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>' +
@@ -495,6 +563,7 @@ $('exportBtn').onclick = () => {
     <label>מתאריך<input type="date" id="ef" value="${toISO(key(Math.floor(t / 10000), Math.floor(t / 100) % 100, 1))}"></label>
     <label>עד תאריך<input type="date" id="et" value="${toISO(t)}"></label>
     <label class="chk"><input type="checkbox" id="ee" checked> לכלול גם ימים בלי זמן</label>
+    <label class="chk"><input type="checkbox" id="epd"> $ קיבלתי תשלום על הימים האלה – לסמן כשולמו</label>
     <div class="info" id="es"></div>
     <div class="btns"><button class="main" id="ep">PDF</button><button class="main" id="ex">Excel</button><button id="ec">סגור</button></div>`, (d, close) => {
     const get = () => {
@@ -504,16 +573,18 @@ $('exportBtn').onclick = () => {
     };
     const upd = () => {
       try {
-        const g = get(), l = rows(g.f, g.to, false), m = l.reduce((a, r) => a + r.min, 0);
-        d.querySelector('#es').textContent = `סה״כ בטווח: ${hm(m)} שעות ב-${l.length} ימים, ${l.reduce((a, r) => a + r.count, 0)} פעמים` +
+        const g = get();
+        d.querySelector('#es').textContent = rangeSummary(g.f, g.to) +
           (store.run && store.run.day >= g.f && store.run.day <= g.to ? '\nהסטופר עדיין רץ – הזמן הנוכחי לא נכלל' : '');
       } catch (e) { d.querySelector('#es').textContent = ''; }
     };
     d.querySelectorAll('input').forEach(i => i.addEventListener('input', upd));
     upd();
     d.querySelector('#ec').onclick = close;
-    d.querySelector('#ep').onclick = () => { const g = get(); close(); printReport(g.f, g.to, g.list); };
+    const paidFirst = () => { if (d.querySelector('#epd').checked) { const g = get(); markPaid(g.f, g.to, true); } };
+    d.querySelector('#ep').onclick = () => { paidFirst(); const g = get(); close(); printReport(g.f, g.to, g.list); };
     d.querySelector('#ex').onclick = () => {
+      paidFirst();
       const g = get();
       close();
       deliver(xlsx(g.list), `hours_${gregShort(g.f).replace(/\//g, '-')}_to_${gregShort(g.to).replace(/\//g, '-')}.xlsx`);
