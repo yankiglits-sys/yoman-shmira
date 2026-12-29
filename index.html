@@ -262,7 +262,7 @@ function renderCalendar() {
   const month = rows(k1, kN, false), paid = {};
   for (const r of month) if (r.paidCount) paid[r.k] = isPaid(r) ? 'paid' : 'part';
   const monthMin = Object.values(tot).reduce((a, ms) => a + minutes(ms), 0);
-  $('mTotal').textContent = monthMin > 0 ? `סה״כ בחודש: ${hm(monthMin)} שעות (${monthMin} דקות)` + (anyPaid(month) ? '\n' + paidLine(month) : '') : 'אין עדיין זמן רשום בחודש הזה';
+  $('mTotal').textContent = monthMin > 0 ? `סה״כ בחודש: ${hm(monthMin)} שעות` + (anyPaid(month) ? '\n' + paidLine(month) : '') : 'אין עדיין זמן רשום בחודש הזה';
   const offset = new Date(viewY, viewM - 1, 1).getDay();
   const days = kN % 100, cells = Math.ceil((offset + days) / 7) * 7, tk = today();
   let html = '';
@@ -299,7 +299,7 @@ function renderDay() {
   if (!list.length) html = '<div class="empty">אין רישומים ביום הזה</div>';
   $('list').innerHTML = html;
   const min = minutes(sum);
-  $('dayTot').textContent = `סה״כ ביום: ${hm(min)} שעות (${min} דקות)` + (list.length ? ` · ${times(list.length)}` : '');
+  $('dayTot').textContent = `סה״כ ביום: ${hm(min)} שעות` + (list.length ? ` · ${times(list.length)}` : '');
   tick();
 }
 
@@ -398,10 +398,17 @@ const paidText = r => !r.paidCount ? '' : isPaid(r) ? '$' : '$ חלקי';
 const sumMin = l => l.reduce((a, r) => a + r.min, 0);
 const paidMin = l => l.reduce((a, r) => a + r.paidMin, 0);
 const paidLine = l => `$ שולם: ${hm(paidMin(l))}  ·  נשאר: ${hm(sumMin(l) - paidMin(l))}`;
+/** Dollars per hour, editable in the export dialog; empty or 0 = reports without money. */
+function getRate() {
+  const r = parseFloat(String(store.rate === undefined ? 12 : store.rate).replace(',', '.'));
+  return r > 0 && r < 100000 ? r : 0;
+}
+const usd = min => '$' + (min * getRate() / 60).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const moneyLine = l => `לתשלום: ${usd(sumMin(l))} (לפי $${getRate()} לשעה)` + (anyPaid(l) ? `  ·  נשאר: ${usd(sumMin(l) - paidMin(l))}` : '');
 function rangeSummary(from, to) {
   const l = rows(from, to, false);
   return `סה״כ בטווח: ${hm(sumMin(l))} שעות ב-${l.length} ימים, ${l.reduce((a, r) => a + r.count, 0)} פעמים` +
-    (anyPaid(l) ? '\n' + paidLine(l) : '');
+    (anyPaid(l) ? '\n' + paidLine(l) : '') + (getRate() ? '\n' + moneyLine(l) : '');
 }
 function markPaid(from, to, on) {
   const l = inRange(from, to).filter(s => !!s.paid !== on);
@@ -451,19 +458,18 @@ function rows(from, to, includeEmpty) {
   }
   return out;
 }
-const dec = min => (min / 60).toFixed(2);
-const HEAD = ['תאריך לועזי', 'תאריך עברי', 'יום', 'פעמים', 'ממתי עד מתי', 'דקות', 'שעות (ש:דד)', 'שעות עשרוני'];
+const HEAD = ['תאריך לועזי', 'תאריך עברי', 'יום', 'פעמים', 'ממתי עד מתי', 'שעות'];
 
 // PDF = the phone's print / "save as PDF"
 function printReport(from, to, list) {
-  const t = list.reduce((a, r) => a + r.min, 0), n = list.reduce((a, r) => a + r.count, 0), pay = anyPaid(list);
+  const t = list.reduce((a, r) => a + r.min, 0), n = list.reduce((a, r) => a + r.count, 0), pay = anyPaid(list), money = getRate() > 0;
   let h = `<h1>דו״ח שעות</h1><div class="sub">${gregShort(from)} – ${gregShort(to)} · ${hebFull(from)} – ${hebFull(to)}</div>
-    <div class="sub">סה״כ: ${hm(t)} שעות (${t} דקות) · ${n} פעמים</div>${pay ? `<div class="sub">${paidLine(list)}</div>` : ''}<table><tr>${HEAD.concat(pay ? ['שולם'] : []).map(x => `<th>${x}</th>`).join('')}</tr>`;
+    <div class="sub">סה״כ: ${hm(t)} שעות · ${n} פעמים</div>${pay ? `<div class="sub">${paidLine(list)}</div>` : ''}${getRate() ? `<div class="sub">${moneyLine(list)}</div>` : ''}<table><tr>${HEAD.concat(money ? ['לתשלום'] : [], pay ? ['שולם'] : []).map(x => `<th>${x}</th>`).join('')}</tr>`;
   for (const r of list) {
     h += `<tr><td>${gregShort(r.k)}</td><td>${hebFull(r.k)}</td><td>${weekday(r.k)}</td><td>${r.count || ''}</td>` +
-      `<td class="r">${esc(r.ranges.join('\n'))}</td><td>${r.min}</td><td>${hm(r.min)}</td><td>${dec(r.min)}</td>${pay ? `<td>${paidText(r)}</td>` : ''}</tr>`;
+      `<td class="r">${esc(r.ranges.join('\n'))}</td><td>${hm(r.min)}</td>${money ? `<td>${usd(r.min)}</td>` : ''}${pay ? `<td>${paidText(r)}</td>` : ''}</tr>`;
   }
-  h += `<tr class="tot"><td>סה״כ</td><td></td><td></td><td>${n}</td><td></td><td>${t}</td><td>${hm(t)}</td><td>${dec(t)}</td>${pay ? '<td></td>' : ''}</tr></table>`;
+  h += `<tr class="tot"><td>סה״כ</td><td></td><td></td><td>${n}</td><td></td><td>${hm(t)}</td>${money ? `<td>${usd(t)}</td>` : ''}${pay ? '<td></td>' : ''}</tr></table>`;
   if (list.some(r => r.clash)) h += '<div class="warn">⚠ = שעות שחופפות לרישום אחר באותו זמן</div>';
   $('report').innerHTML = h;
   setTimeout(() => window.print(), 50);
@@ -499,36 +505,41 @@ function xlsx(list) {
   const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const str = (r, s, st) => `<c r="${r}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t>${esc(s)}</t></is></c>`;
   const num = (r, v, st) => `<c r="${r}"${st ? ` s="${st}"` : ''}><v>${v}</v></c>`;
-  const L = 'ABCDEFGHI', pay = anyPaid(list);
-  let sh = `${X}<worksheet xmlns="${NS}"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
-    '<cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="2" width="19" customWidth="1"/><col min="3" max="3" width="9" customWidth="1"/><col min="4" max="4" width="8" customWidth="1"/><col min="5" max="5" width="19" customWidth="1"/><col min="6" max="9" width="12" customWidth="1"/></cols><sheetData>';
-  sh += '<row r="1">' + HEAD.concat(pay ? ['שולם'] : []).map((h, i) => str(L[i] + 1, h, 1)).join('') + '</row>';
+  const pay = anyPaid(list), rate = getRate(), money = rate > 0, P = money ? 'H' : 'G';
+  const tr = list.length + 2, rr = tr + (pay ? 3 : 1);   // total row; the rate cell every amount is computed from
+  const f = (r, x, v, st) => `<c r="${r}" s="${st}"><f>${x}</f><v>${v}</v></c>`;
+  const amount = (r, min, st) => money ? f('G' + r, `F${r}*24*$G$${rr}`, min * rate / 60, st) : '';
+  let sh = `${X}<worksheet xmlns="${NS}"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>` +
+    [12, 19, 9, 8, 19, 10, 13, 10].map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols><sheetData>';
+  sh += '<row r="1">' + HEAD.map((h, i) => str('ABCDEF'[i] + 1, h, 1)).join('') +
+    (money ? str('G1', 'לתשלום', 1) : '') + (pay ? str(P + 1, 'שולם', 1) : '') + '</row>';
   let r = 2;
   for (const x of list) {
     const lines = Math.max(1, x.ranges.length);
     sh += `<row r="${r}"${lines > 1 ? ` ht="${lines * 15}" customHeight="1"` : ''}>` + str('A' + r, gregShort(x.k)) + str('B' + r, hebFull(x.k)) +
-      str('C' + r, weekday(x.k)) + num('D' + r, x.count) + str('E' + r, x.ranges.join('\n'), 7) + num('F' + r, x.min) +
-      num('G' + r, x.min / 1440, 2) + num('H' + r, dec(x.min), 3) + (pay ? str('I' + r, paidText(x)) : '') + '</row>';
+      str('C' + r, weekday(x.k)) + num('D' + r, x.count) + str('E' + r, x.ranges.join('\n'), 7) + num('F' + r, x.min / 1440, 2) +
+      amount(r, x.min, 8) + (pay ? str(P + r, paidText(x)) : '') + '</row>';
     r++;
   }
-  const last = r - 1, t = list.reduce((a, x) => a + x.min, 0), n = list.reduce((a, x) => a + x.count, 0);
-  const sum = (c, v, st) => last >= 2 ? `<c r="${c}${r}" s="${st}"><f>SUM(${c}2:${c}${last})</f><v>${v}</v></c>` : num(c + r, 0, st);
-  sh += `<row r="${r}">` + str('A' + r, 'סה״כ', 1) + sum('D', n, 6) + sum('F', t, 6) + sum('G', t / 1440, 4) + sum('H', dec(t), 5) + '</row>';
+  const t = sumMin(list), n = list.reduce((a, x) => a + x.count, 0), p = paidMin(list);
+  const sum = (c, v, st) => list.length ? f(c + tr, `SUM(${c}2:${c}${tr - 1})`, v, st) : num(c + tr, 0, st);
+  sh += `<row r="${tr}">` + str('A' + tr, 'סה״כ', 1) + sum('D', n, 6) + sum('F', t / 1440, 4) + amount(tr, t, 9) + '</row>';
   if (pay) {
-    const p = paidMin(list), f = (c, r, x, v, st) => `<c r="${c}${r}" s="${st}"><f>${x}</f><v>${v}</v></c>`;
-    const line = (r, label, cell, m) => `<row r="${r}">` + str('A' + r, label, 1) + cell + f('G', r, `F${r}/1440`, m / 1440, 4) + f('H', r, `F${r}/60`, dec(m), 5) + '</row>';
-    sh += line(r + 1, 'שולם ($)', num('F' + (r + 1), p, 6), p) + line(r + 2, 'נשאר לתשלום', f('F', r + 2, `F${r}-F${r + 1}`, t - p, 6), t - p);
+    sh += `<row r="${tr + 1}">` + str('A' + (tr + 1), 'מזה שולם', 1) + num('F' + (tr + 1), p / 1440, 4) + amount(tr + 1, p, 9) + '</row>';
+    sh += `<row r="${tr + 2}">` + str('A' + (tr + 2), 'נשאר לתשלום', 1) + f('F' + (tr + 2), `F${tr}-F${tr + 1}`, (t - p) / 1440, 4) + amount(tr + 2, t - p, 9) + '</row>';
   }
+  if (money) sh += `<row r="${rr}">` + str('A' + rr, 'תעריף לשעה') + num('G' + rr, rate, 8) + '</row>';
   sh += '</sheetData></worksheet>';
   const A = '<alignment vertical="center"/></xf>', XF = '<xf fillId="0" borderId="0" xfId="0" applyAlignment="1" applyNumberFormat="1" applyFont="1" ';
-  const styles = `${X}<styleSheet xmlns="${NS}"><numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>` +
+  const styles = `${X}<styleSheet xmlns="${NS}"><numFmts count="2"><numFmt numFmtId="164" formatCode="[h]:mm"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/></numFmts>` +
     '<fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>' +
     '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
-    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10">' +
     XF + 'numFmtId="0" fontId="0">' + A + XF + 'numFmtId="0" fontId="1">' + A + XF + 'numFmtId="164" fontId="0">' + A +
     XF + 'numFmtId="2" fontId="0">' + A + XF + 'numFmtId="164" fontId="1">' + A + XF + 'numFmtId="2" fontId="1">' + A +
-    XF + 'numFmtId="0" fontId="1">' + A + XF + 'numFmtId="0" fontId="0"><alignment vertical="center" wrapText="1"/></xf></cellXfs></styleSheet>';
+    XF + 'numFmtId="0" fontId="1">' + A + XF + 'numFmtId="0" fontId="0"><alignment vertical="center" wrapText="1"/></xf>' +
+    XF + 'numFmtId="165" fontId="0">' + A + XF + 'numFmtId="165" fontId="1">' + A + '</cellXfs></styleSheet>';
   const R = 'http://schemas.openxmlformats.org/package/2006/relationships', OD = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   return zip([
     {name: '[Content_Types].xml', data: `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`},
@@ -564,6 +575,7 @@ $('exportBtn').onclick = () => {
     <label>עד תאריך<input type="date" id="et" value="${toISO(t)}"></label>
     <label class="chk"><input type="checkbox" id="ee" checked> לכלול גם ימים בלי זמן</label>
     <label class="chk"><input type="checkbox" id="epd"> $ קיבלתי תשלום על הימים האלה – לסמן כשולמו</label>
+    <label class="chk"><b>$ תעריף לשעה:</b> <input id="er" inputmode="decimal" style="width:90px;font-size:18px;padding:8px;text-align:center;border:1px solid #D8C6A8;border-radius:10px" value="${esc(store.rate === undefined ? 12 : store.rate)}"></label>
     <div class="info" id="es"></div>
     <div class="btns"><button class="main" id="ep">PDF</button><button class="main" id="ex">Excel</button><button id="ec">סגור</button></div>`, (d, close) => {
     const get = () => {
@@ -571,6 +583,7 @@ $('exportBtn').onclick = () => {
       if (f > to) [f, to] = [to, f];
       return {f, to, list: rows(f, to, d.querySelector('#ee').checked)};
     };
+    d.querySelector('#er').addEventListener('input', e => { store.rate = e.target.value.trim(); save(); });
     const upd = () => {
       try {
         const g = get();

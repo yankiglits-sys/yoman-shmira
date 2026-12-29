@@ -1,5 +1,5 @@
 // Offline: keep the app files on the phone; the data itself lives in localStorage.
-const CACHE = 'yoman-shmira-v2';
+const CACHE = 'yoman-shmira-v3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
